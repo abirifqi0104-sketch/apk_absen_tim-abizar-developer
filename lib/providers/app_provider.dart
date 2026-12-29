@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -11,10 +13,23 @@ import '../data/services/attendance_api_service.dart';
 
 class AppProvider extends ChangeNotifier {
   late final AbizarApiService _api;
+  StreamSubscription<AuthState>? _authSub;
 
   AppProvider() {
     _api = AbizarApiService(onUnauthorized: _handleUnauthorized);
+    _authSub = Supabase.instance.client.auth.onAuthStateChange.listen((data) {
+      if (data.event == AuthChangeEvent.signedOut) {
+        _clearData();
+        notifyListeners();
+      }
+    });
     _initAppVersion();
+  }
+
+  @override
+  void dispose() {
+    _authSub?.cancel();
+    super.dispose();
   }
 
   // Auth
@@ -66,7 +81,6 @@ class AppProvider extends ChangeNotifier {
   }
 
   void _handleUnauthorized() {
-    Supabase.instance.client.auth.signOut();
     _clearData();
     notifyListeners();
   }
@@ -120,7 +134,7 @@ class AppProvider extends ChangeNotifier {
       return false;
     } on ApiException catch (e) {
       if (e.shouldForceLogout) {
-        await Supabase.instance.client.auth.signOut();
+        await Supabase.instance.client.auth.signOut(scope: SignOutScope.local);
         _clearData();
       }
       authError = e.message;
@@ -151,13 +165,25 @@ class AppProvider extends ChangeNotifier {
 
   Future<void> logout() async {
     try {
-      await Supabase.instance.client.auth.signOut();
+      await Supabase.instance.client.auth.signOut(scope: SignOutScope.local);
     } catch (_) {}
     _clearData();
     notifyListeners();
   }
 
+  /// Called on cold start after auth. Waits for valid/refreshed JWT first
+  /// via single-flight lock before hitting /config, /calendar, and /tasks.
   Future<void> bootstrapAfterAuth() async {
+    if (!isAuthenticated) return;
+    try {
+      await _api.getValidAccessToken();
+    } on ApiException catch (e) {
+      // Offline / network timeout: do NOT logout — show friendly error + retry
+      configError = e.message;
+      notifyListeners();
+      return;
+    }
+
     await loadConfig(force: true);
     if (isAuthenticated) {
       final serverDate = DateTime.tryParse(config?.serverDate ?? '');
@@ -172,6 +198,22 @@ class AppProvider extends ChangeNotifier {
         loadTasks(),
       ]);
     }
+  }
+
+  /// Called when app returns from background (AppLifecycleState.resumed).
+  /// Ensures JWT is refreshed safely before refreshing config data.
+  Future<void> onAppResumed() async {
+    if (!isAuthenticated) return;
+    try {
+      final token = await _api.getValidAccessToken();
+      if (token == null || token.isEmpty) {
+        await logout();
+        return;
+      }
+      await loadConfig(force: true);
+    } on ApiException {
+      // Keep user signed in on transient network errors when resuming
+    } catch (_) {}
   }
 
   void setSelectedWorkMode(String mode) {

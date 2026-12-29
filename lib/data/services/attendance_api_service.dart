@@ -32,21 +32,162 @@ class ApiException implements Exception {
 }
 
 class AbizarApiService {
+  /// Single-flight lock so concurrent requests on cold start / resume
+  /// share one refreshSession() call instead of triggering parallel rotations.
+  static Future<Session?>? _refreshLock;
+
   final void Function()? onUnauthorized;
 
   AbizarApiService({this.onUnauthorized});
 
-  Map<String, String> _headers() {
-    final token =
-        Supabase.instance.client.auth.currentSession?.accessToken ?? '';
-    return {
-      'Content-Type': 'application/json',
-      'apikey': AbizarApiConfig.supabaseAnonKey,
-      'Authorization': 'Bearer $token',
-    };
+  /// Returns a guaranteed active access token.
+  /// If expired or within 60s of expiry (or [forceRefresh] is true),
+  /// awaits a single-flight Supabase refreshSession() before returning.
+  ///
+  /// Throws [ApiException] with `NETWORK_ERROR` / `TIMEOUT` when offline so
+  /// callers NEVER log the user out due to connectivity issues.
+  Future<String?> getValidAccessToken({bool forceRefresh = false}) async {
+    final auth = Supabase.instance.client.auth;
+    final session = auth.currentSession;
+    if (session == null) return null;
+
+    final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final exp = session.expiresAt ?? 0;
+    final needsRefresh = forceRefresh || (exp > 0 && (exp - nowSec) <= 60);
+
+    if (!needsRefresh) return session.accessToken;
+
+    _refreshLock ??= auth
+        .refreshSession()
+        .then((res) => res.session)
+        .whenComplete(() => _refreshLock = null);
+
+    try {
+      final fresh = await _refreshLock!.timeout(const Duration(seconds: 20));
+      return fresh?.accessToken ?? auth.currentSession?.accessToken;
+    } on SocketException {
+      throw const ApiException(
+        code: 'NETWORK_ERROR',
+        message: 'Tidak ada koneksi internet. Periksa jaringan Anda.',
+        statusCode: 0,
+      );
+    } on http.ClientException {
+      throw const ApiException(
+        code: 'NETWORK_ERROR',
+        message: 'Tidak ada koneksi internet. Periksa jaringan Anda.',
+        statusCode: 0,
+      );
+    } on TimeoutException {
+      throw const ApiException(
+        code: 'TIMEOUT',
+        message: 'Koneksi ke server terlalu lama. Silakan coba lagi.',
+        statusCode: 408,
+      );
+    } on AuthRetryableFetchException {
+      throw const ApiException(
+        code: 'NETWORK_ERROR',
+        message: 'Tidak dapat menyegarkan sesi. Periksa koneksi internet Anda.',
+        statusCode: 0,
+      );
+    } on AuthException {
+      // Refresh token truly invalid/revoked -> caller will perform local sign-out
+      return null;
+    } catch (_) {
+      throw const ApiException(
+        code: 'NETWORK_ERROR',
+        message: 'Gagal menyegarkan sesi. Periksa koneksi internet Anda.',
+        statusCode: 0,
+      );
+    }
   }
 
-  Future<Map<String, dynamic>> _handleResponse(http.Response res) async {
+  Map<String, String> _buildHeaders(String token) => {
+        'Content-Type': 'application/json',
+        'apikey': AbizarApiConfig.supabaseAnonKey,
+        'Authorization': 'Bearer $token',
+      };
+
+  Future<void> _forceLocalSignOut() async {
+    try {
+      await Supabase.instance.client.auth.signOut(scope: SignOutScope.local);
+    } catch (_) {}
+    onUnauthorized?.call();
+  }
+
+  /// Centralized wrapper for ALL attendance-api requests:
+  /// 1. Ensures valid access token (single-flight refresh if <= 60s left).
+  /// 2. On HTTP 401, forces refresh once and retries the request 1x.
+  /// 3. Only signs out locally if refresh fails or retry still returns 401.
+  /// 4. Never signs out on network/timeout errors.
+  Future<Map<String, dynamic>> _sendAuthorized(
+    Future<http.Response> Function(Map<String, String> headers) requestFn,
+  ) async {
+    try {
+      final token = await getValidAccessToken();
+      if (token == null || token.isEmpty) {
+        await _forceLocalSignOut();
+        throw ApiException(
+          code: 'UNAUTHORIZED',
+          message: ApiErrorMapper.mapMessage(code: 'UNAUTHORIZED'),
+          statusCode: 401,
+        );
+      }
+
+      var res = await requestFn(_buildHeaders(token))
+          .timeout(const Duration(seconds: 25));
+
+      // First HTTP 401: do NOT logout yet — force refresh & retry 1x
+      if (res.statusCode == 401) {
+        final freshToken = await getValidAccessToken(forceRefresh: true);
+        if (freshToken != null && freshToken.isNotEmpty) {
+          res = await requestFn(_buildHeaders(freshToken))
+              .timeout(const Duration(seconds: 25));
+        }
+      }
+
+      // Still 401 after retry -> session is genuinely expired, perform local logout
+      if (res.statusCode == 401) {
+        await _forceLocalSignOut();
+        throw ApiException(
+          code: 'UNAUTHORIZED',
+          message: ApiErrorMapper.mapMessage(code: 'UNAUTHORIZED'),
+          statusCode: 401,
+        );
+      }
+
+      return await _parseAndValidateResponse(res);
+    } on ApiException {
+      rethrow;
+    } on SocketException {
+      throw const ApiException(
+        code: 'NETWORK_ERROR',
+        message: 'Tidak ada koneksi internet. Periksa jaringan Anda.',
+        statusCode: 0,
+      );
+    } on http.ClientException {
+      throw const ApiException(
+        code: 'NETWORK_ERROR',
+        message: 'Tidak ada koneksi internet. Periksa jaringan Anda.',
+        statusCode: 0,
+      );
+    } on TimeoutException {
+      throw const ApiException(
+        code: 'TIMEOUT',
+        message: 'Koneksi ke server terlalu lama. Silakan coba lagi.',
+        statusCode: 408,
+      );
+    } catch (e) {
+      throw ApiException(
+        code: 'UNEXPECTED_ERROR',
+        message: 'Gagal terhubung ke server: $e',
+        statusCode: 0,
+      );
+    }
+  }
+
+  Future<Map<String, dynamic>> _parseAndValidateResponse(
+    http.Response res,
+  ) async {
     Map<String, dynamic> decoded;
     try {
       decoded = jsonDecode(res.body) as Map<String, dynamic>;
@@ -65,8 +206,8 @@ class AbizarApiService {
         ? decoded['data'] as Map<String, dynamic>
         : null;
 
-    if (res.statusCode == 401 || code == 'UNAUTHORIZED') {
-      onUnauthorized?.call();
+    if (code == 'UNAUTHORIZED') {
+      await _forceLocalSignOut();
       throw ApiException(
         code: 'UNAUTHORIZED',
         message: ApiErrorMapper.mapMessage(
@@ -95,41 +236,12 @@ class AbizarApiService {
     return decoded;
   }
 
-  Future<Map<String, dynamic>> _request(
-    Future<http.Response> Function() call,
-  ) async {
-    try {
-      final res = await call().timeout(const Duration(seconds: 25));
-      return await _handleResponse(res);
-    } on ApiException {
-      rethrow;
-    } on SocketException {
-      throw const ApiException(
-        code: 'NETWORK_ERROR',
-        message: 'Tidak ada koneksi internet. Periksa jaringan Anda.',
-        statusCode: 0,
-      );
-    } on TimeoutException {
-      throw const ApiException(
-        code: 'TIMEOUT',
-        message: 'Koneksi ke server terlalu lama. Silakan coba lagi.',
-        statusCode: 408,
-      );
-    } catch (e) {
-      throw ApiException(
-        code: 'UNEXPECTED_ERROR',
-        message: 'Gagal terhubung ke server: $e',
-        statusCode: 0,
-      );
-    }
-  }
-
   /// 1. Beranda & Profile (6-box Rekap Presensi + setting WFO/WFH + status hari ini)
   Future<AppConfigData> getConfig() async {
-    final json = await _request(
-      () => http.get(
+    final json = await _sendAuthorized(
+      (headers) => http.get(
         Uri.parse('${AbizarApiConfig.apiBaseUrl}/config'),
-        headers: _headers(),
+        headers: headers,
       ),
     );
     return AppConfigData.fromJson(
@@ -142,7 +254,9 @@ class AbizarApiService {
     final uri = Uri.parse('${AbizarApiConfig.apiBaseUrl}/calendar').replace(
       queryParameters: {'month': month},
     );
-    final json = await _request(() => http.get(uri, headers: _headers()));
+    final json = await _sendAuthorized(
+      (headers) => http.get(uri, headers: headers),
+    );
     return CalendarData.fromJson(
       (json['data'] as Map<String, dynamic>?) ?? const {},
     );
@@ -159,10 +273,10 @@ class AbizarApiService {
     String? deviceName,
     String? notes,
   }) async {
-    final json = await _request(
-      () => http.post(
+    final json = await _sendAuthorized(
+      (headers) => http.post(
         Uri.parse('${AbizarApiConfig.apiBaseUrl}/scan'),
-        headers: _headers(),
+        headers: headers,
         body: jsonEncode({
           'qrPayload': qrPayload,
           'workMode': workMode,
@@ -196,10 +310,10 @@ class AbizarApiService {
     String? deviceName,
     String? notes,
   }) async {
-    final json = await _request(
-      () => http.post(
+    final json = await _sendAuthorized(
+      (headers) => http.post(
         Uri.parse('${AbizarApiConfig.apiBaseUrl}/wfh'),
-        headers: _headers(),
+        headers: headers,
         body: jsonEncode({
           'intent': intent,
           'lat': ?lat,
@@ -225,10 +339,13 @@ class AbizarApiService {
   /// 5. Tab Penugasan — Ambil Kanban TODO | DOING | DONE
   Future<TasksBoardData> getTasks({String? projectId}) async {
     final uri = Uri.parse('${AbizarApiConfig.apiBaseUrl}/tasks').replace(
-      queryParameters:
-          projectId != null && projectId.isNotEmpty ? {'projectId': projectId} : null,
+      queryParameters: projectId != null && projectId.isNotEmpty
+          ? {'projectId': projectId}
+          : null,
     );
-    final json = await _request(() => http.get(uri, headers: _headers()));
+    final json = await _sendAuthorized(
+      (headers) => http.get(uri, headers: headers),
+    );
     return TasksBoardData.fromJson(
       (json['data'] as Map<String, dynamic>?) ?? const {},
     );
@@ -244,10 +361,10 @@ class AbizarApiService {
     String tag = 'Fitur',
     String? dueDate,
   }) async {
-    await _request(
-      () => http.post(
+    await _sendAuthorized(
+      (headers) => http.post(
         Uri.parse('${AbizarApiConfig.apiBaseUrl}/tasks'),
-        headers: _headers(),
+        headers: headers,
         body: jsonEncode({
           if (projectId != null && projectId.isNotEmpty) 'projectId': projectId,
           'judul': judul,
@@ -271,10 +388,10 @@ class AbizarApiService {
     String? dueDate,
     List<Map<String, dynamic>>? checklist,
   }) async {
-    await _request(
-      () => http.patch(
+    await _sendAuthorized(
+      (headers) => http.patch(
         Uri.parse('${AbizarApiConfig.apiBaseUrl}/tasks'),
-        headers: _headers(),
+        headers: headers,
         body: jsonEncode({
           'cardId': cardId,
           'column': ?column,
@@ -290,10 +407,10 @@ class AbizarApiService {
 
   /// 8. Ikon Lonceng — Daftar Notifikasi Developer
   Future<List<NotificationItemModel>> getNotifications() async {
-    final json = await _request(
-      () => http.get(
+    final json = await _sendAuthorized(
+      (headers) => http.get(
         Uri.parse('${AbizarApiConfig.apiBaseUrl}/notifications'),
-        headers: _headers(),
+        headers: headers,
       ),
     );
     final data = (json['data'] as Map<String, dynamic>?) ?? const {};
@@ -302,5 +419,23 @@ class AbizarApiService {
         .whereType<Map<String, dynamic>>()
         .map(NotificationItemModel.fromJson)
         .toList();
+  }
+
+  /// 9. Riwayat Absensi Berpaginasi
+  Future<Map<String, dynamic>> getHistory({
+    required String startDate,
+    required String endDate,
+    int page = 1,
+    int limit = 20,
+  }) async {
+    final uri = Uri.parse('${AbizarApiConfig.apiBaseUrl}/history').replace(
+      queryParameters: {
+        'start': startDate,
+        'end': endDate,
+        'page': '$page',
+        'limit': '$limit',
+      },
+    );
+    return _sendAuthorized((headers) => http.get(uri, headers: headers));
   }
 }
