@@ -120,10 +120,7 @@ class AppProvider extends ChangeNotifier {
         return false;
       }
 
-      // Preload calendar & tasks in background
-      loadCalendar(focusedMonth);
-      loadTasks();
-
+      // MainShell.initState() -> bootstrapAfterAuth() will load calendar & tasks once
       isAuthLoading = false;
       notifyListeners();
       return true;
@@ -169,6 +166,25 @@ class AppProvider extends ChangeNotifier {
     } catch (_) {}
     _clearData();
     notifyListeners();
+  }
+
+  /// Safe startup session check called by SplashScreen.
+  /// Uses single-flight getValidAccessToken() and NEVER logs out when offline.
+  Future<bool> checkStartupSession() async {
+    if (!isAuthenticated) return false;
+    try {
+      final token = await _api.getValidAccessToken();
+      if (token == null || token.isEmpty) {
+        await logout();
+        return false;
+      }
+      return true;
+    } on ApiException {
+      // Offline / transient network timeout: keep user signed in!
+      return isAuthenticated;
+    } catch (_) {
+      return isAuthenticated;
+    }
   }
 
   /// Called on cold start after auth. Waits for valid/refreshed JWT first
@@ -257,8 +273,8 @@ class AppProvider extends ChangeNotifier {
         await logout();
         rethrow;
       }
-    } catch (e) {
-      configError = 'Gagal memuat konfigurasi: $e';
+    } catch (_) {
+      configError = 'Gagal memuat konfigurasi. Periksa koneksi internet Anda.';
     } finally {
       isLoadingConfig = false;
       notifyListeners();
@@ -318,6 +334,15 @@ class AppProvider extends ChangeNotifier {
       requiredForRequest: requireGps,
     );
 
+    if (location.isMocked) {
+      throw ApiException(
+        code: 'MOCK_LOCATION_DETECTED',
+        message: location.error ??
+            'Terdeteksi lokasi palsu (Fake GPS). Nonaktifkan lokasi palsu terlebih dahulu.',
+        statusCode: 403,
+      );
+    }
+
     if (requireGps && !location.hasLocation) {
       throw ApiException(
         code: 'GPS_REQUIRED',
@@ -352,6 +377,15 @@ class AppProvider extends ChangeNotifier {
     final location = await LocationHelper.getCurrentLocation(
       requiredForRequest: false,
     );
+
+    if (location.isMocked) {
+      throw ApiException(
+        code: 'MOCK_LOCATION_DETECTED',
+        message: location.error ??
+            'Terdeteksi lokasi palsu (Fake GPS). Nonaktifkan lokasi palsu terlebih dahulu.',
+        statusCode: 403,
+      );
+    }
 
     final result = await _api.submitWfh(
       intent: 'AUTO',

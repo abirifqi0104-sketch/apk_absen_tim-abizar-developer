@@ -63,6 +63,9 @@ class BerandaScreen extends StatelessWidget {
       ),
     );
 
+    final noteText = noteCtrl.text.trim();
+    noteCtrl.dispose();
+
     if (confirmed != true || !context.mounted) return;
 
     showDialog(
@@ -90,7 +93,7 @@ class BerandaScreen extends StatelessWidget {
 
     try {
       final result = await provider.submitWfhAttendance(
-        notes: noteCtrl.text.trim(),
+        notes: noteText,
       );
       if (!context.mounted) return;
       Navigator.pop(context); // close loading
@@ -111,14 +114,14 @@ class BerandaScreen extends StatelessWidget {
         title: 'Presensi WFH Gagal',
         message: e.message,
       );
-    } catch (e) {
+    } catch (_) {
       if (!context.mounted) return;
       Navigator.pop(context);
       _showResultDialog(
         context,
         isSuccess: false,
         title: 'Presensi WFH Gagal',
-        message: 'Terjadi kesalahan: $e',
+        message: 'Terjadi kesalahan saat mencatat presensi WFH. Silakan coba lagi.',
       );
     }
   }
@@ -184,10 +187,28 @@ class BerandaScreen extends StatelessWidget {
     );
   }
 
-  Future<void> _openApkUrl(String url) async {
-    final uri = Uri.tryParse(url);
-    if (uri != null) {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
+  Future<void> _openApkUrl(BuildContext context, String url) async {
+    final uri = Uri.tryParse(url.trim());
+    if (uri == null || uri.scheme.toLowerCase() != 'https') {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Tautan unduhan APK tidak valid (harus HTTPS).'),
+          ),
+        );
+      }
+      return;
+    }
+    final launched = await launchUrl(
+      uri,
+      mode: LaunchMode.externalApplication,
+    );
+    if (!launched && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Tidak dapat membuka browser untuk mengunduh APK.'),
+        ),
+      );
     }
   }
 
@@ -219,7 +240,7 @@ class BerandaScreen extends StatelessWidget {
               ),
               const SizedBox(height: 16),
               ElevatedButton.icon(
-                onPressed: () => provider.loadConfig(force: true),
+                onPressed: () => provider.bootstrapAfterAuth(),
                 icon: const Icon(Icons.refresh_rounded),
                 label: const Text('Coba Lagi'),
               ),
@@ -301,7 +322,8 @@ class BerandaScreen extends StatelessWidget {
                     ),
                     const SizedBox(width: 8),
                     TextButton(
-                      onPressed: () => _openApkUrl(settings.apkDownloadUrl),
+                      onPressed: () =>
+                          _openApkUrl(context, settings.apkDownloadUrl),
                       style: TextButton.styleFrom(
                         backgroundColor: AppColors.izinFg,
                         foregroundColor: Colors.white,

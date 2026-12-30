@@ -17,7 +17,7 @@ class ProfileScreen extends StatelessWidget {
           style: TextStyle(fontWeight: FontWeight.w700),
         ),
         content: const Text(
-          'Apakah Anda yakin ingin keluar dari akun ABIZAR Absensi?',
+          'Apakah Anda yakin ingin keluar dari akun ABIZAR DEV?',
         ),
         actions: [
           TextButton(

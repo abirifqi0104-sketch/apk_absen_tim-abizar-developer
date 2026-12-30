@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../providers/app_provider.dart';
 import '../widgets/abizar_logo.dart';
+import '../widgets/permission_priming_sheet.dart';
 import 'beranda_screen.dart';
 import 'kehadiran_screen.dart';
 import 'notifications_screen.dart';
@@ -50,7 +51,9 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     }
   }
 
-  void _openScanQr() {
+  Future<void> _openScanQr() async {
+    final allowed = await PermissionPrimingSheet.ensurePrimedBeforeScan(context);
+    if (!allowed || !mounted) return;
     Navigator.of(context).push(
       MaterialPageRoute(builder: (_) => const ScanQrScreen()),
     );

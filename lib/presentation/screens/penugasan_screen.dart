@@ -97,50 +97,49 @@ class PenugasanScreen extends StatelessWidget {
             ),
           ),
         Expanded(
-          child: RefreshIndicator(
-            color: AppColors.primary,
-            onRefresh: () => provider.loadTasks(),
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 108),
-              children: [
-                _KanbanColumn(
-                  title: 'TODO',
-                  columnKey: 'todo',
-                  width: columnWidth,
-                  cards: board.todo,
-                  showProjectSubtitle: showProjectSubtitle,
-                  onMenuAction: () => _showColumnMenu(context, board.projects),
-                  onAddTask: () =>
-                      _showAddTaskSheet(context, 'todo', board.projects),
-                  onCardTap: (card) => _showTaskDetailSheet(context, card),
-                ),
-                const SizedBox(width: 14),
-                _KanbanColumn(
-                  title: 'DOING',
-                  columnKey: 'doing',
-                  width: columnWidth,
-                  cards: board.doing,
-                  showProjectSubtitle: showProjectSubtitle,
-                  onMenuAction: () => _showColumnMenu(context, board.projects),
-                  onAddTask: () =>
-                      _showAddTaskSheet(context, 'doing', board.projects),
-                  onCardTap: (card) => _showTaskDetailSheet(context, card),
-                ),
-                const SizedBox(width: 14),
-                _KanbanColumn(
-                  title: 'DONE',
-                  columnKey: 'done',
-                  width: columnWidth,
-                  cards: board.done,
-                  showProjectSubtitle: showProjectSubtitle,
-                  onMenuAction: () => _showColumnMenu(context, board.projects),
-                  onAddTask: () =>
-                      _showAddTaskSheet(context, 'done', board.projects),
-                  onCardTap: (card) => _showTaskDetailSheet(context, card),
-                ),
-              ],
-            ),
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 108),
+            children: [
+              _KanbanColumn(
+                title: 'TODO',
+                columnKey: 'todo',
+                width: columnWidth,
+                cards: board.todo,
+                showProjectSubtitle: showProjectSubtitle,
+                onRefresh: () => provider.loadTasks(),
+                onMenuAction: () => _showColumnMenu(context, board.projects),
+                onAddTask: () =>
+                    _showAddTaskSheet(context, 'todo', board.projects),
+                onCardTap: (card) => _showTaskDetailSheet(context, card),
+              ),
+              const SizedBox(width: 14),
+              _KanbanColumn(
+                title: 'DOING',
+                columnKey: 'doing',
+                width: columnWidth,
+                cards: board.doing,
+                showProjectSubtitle: showProjectSubtitle,
+                onRefresh: () => provider.loadTasks(),
+                onMenuAction: () => _showColumnMenu(context, board.projects),
+                onAddTask: () =>
+                    _showAddTaskSheet(context, 'doing', board.projects),
+                onCardTap: (card) => _showTaskDetailSheet(context, card),
+              ),
+              const SizedBox(width: 14),
+              _KanbanColumn(
+                title: 'DONE',
+                columnKey: 'done',
+                width: columnWidth,
+                cards: board.done,
+                showProjectSubtitle: showProjectSubtitle,
+                onRefresh: () => provider.loadTasks(),
+                onMenuAction: () => _showColumnMenu(context, board.projects),
+                onAddTask: () =>
+                    _showAddTaskSheet(context, 'done', board.projects),
+                onCardTap: (card) => _showTaskDetailSheet(context, card),
+              ),
+            ],
           ),
         ),
       ],
@@ -242,8 +241,12 @@ class PenugasanScreen extends StatelessWidget {
     final titleCtrl = TextEditingController();
     final noteCtrl = TextEditingController();
     String priority = 'Medium';
-    String? selectedProject = provider.selectedProjectId ??
-        (projects.isNotEmpty ? projects.first.id : null);
+    final hasMatchingProject = projects.any(
+      (p) => p.id == provider.selectedProjectId,
+    );
+    String? selectedProject = hasMatchingProject
+        ? provider.selectedProjectId
+        : (projects.isNotEmpty ? projects.first.id : null);
     DateTime? dueDate;
     bool isSaving = false;
 
@@ -410,11 +413,15 @@ class PenugasanScreen extends StatelessWidget {
                                   SnackBar(content: Text(e.message)),
                                 );
                               }
-                            } catch (e) {
+                            } catch (_) {
                               setModalState(() => isSaving = false);
                               if (context.mounted) {
                                 ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(content: Text('Gagal: $e')),
+                                  const SnackBar(
+                                    content: Text(
+                                      'Gagal menyimpan tugas. Periksa koneksi Anda.',
+                                    ),
+                                  ),
                                 );
                               }
                             }
@@ -436,13 +443,40 @@ class PenugasanScreen extends StatelessWidget {
           ),
         ),
       ),
-    );
+    ).whenComplete(() {
+      titleCtrl.dispose();
+      noteCtrl.dispose();
+    });
+  }
+
+  String _normalizePriority(String raw) {
+    switch (raw.trim().toLowerCase()) {
+      case 'high':
+      case 'tinggi':
+        return 'High';
+      case 'low':
+      case 'rendah':
+        return 'Low';
+      default:
+        return 'Medium';
+    }
+  }
+
+  String _normalizeColumn(String raw) {
+    switch (raw.trim().toLowerCase()) {
+      case 'doing':
+        return 'doing';
+      case 'done':
+        return 'done';
+      default:
+        return 'todo';
+    }
   }
 
   void _showTaskDetailSheet(BuildContext context, TaskCardModel card) {
     final provider = context.read<AppProvider>();
-    String selectedColumn = card.column;
-    String selectedPriority = card.priorityLabel;
+    String selectedColumn = _normalizeColumn(card.column);
+    String selectedPriority = _normalizePriority(card.priorityLabel);
     DateTime? selectedDue =
         card.dueDate != null ? DateTime.tryParse(card.dueDate!) : null;
     final checklist = List<ChecklistItemModel>.from(card.checklist);
@@ -653,11 +687,15 @@ class PenugasanScreen extends StatelessWidget {
                                   SnackBar(content: Text(e.message)),
                                 );
                               }
-                            } catch (e) {
+                            } catch (_) {
                               setModalState(() => isSaving = false);
                               if (context.mounted) {
                                 ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(content: Text('Gagal: $e')),
+                                  const SnackBar(
+                                    content: Text(
+                                      'Gagal menyimpan perubahan. Periksa koneksi Anda.',
+                                    ),
+                                  ),
                                 );
                               }
                             }
@@ -689,6 +727,7 @@ class _KanbanColumn extends StatelessWidget {
   final double width;
   final List<TaskCardModel> cards;
   final bool showProjectSubtitle;
+  final Future<void> Function() onRefresh;
   final VoidCallback onMenuAction;
   final VoidCallback onAddTask;
   final ValueChanged<TaskCardModel> onCardTap;
@@ -699,6 +738,7 @@ class _KanbanColumn extends StatelessWidget {
     required this.width,
     required this.cards,
     required this.showProjectSubtitle,
+    required this.onRefresh,
     required this.onMenuAction,
     required this.onAddTask,
     required this.onCardTap,
@@ -762,25 +802,36 @@ class _KanbanColumn extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           Expanded(
-            child: cards.isEmpty
-                ? Center(
-                    child: Text(
-                      'Belum ada tugas',
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        color: AppColors.textMuted.withValues(alpha: 0.9),
+            child: RefreshIndicator(
+              color: AppColors.primary,
+              onRefresh: onRefresh,
+              child: cards.isEmpty
+                  ? ListView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      children: [
+                        const SizedBox(height: 120),
+                        Center(
+                          child: Text(
+                            'Belum ada tugas',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: AppColors.textMuted.withValues(alpha: 0.9),
+                            ),
+                          ),
+                        ),
+                      ],
+                    )
+                  : ListView.separated(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      itemCount: cards.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 10),
+                      itemBuilder: (_, idx) => _TaskCard(
+                        card: cards[idx],
+                        showProjectSubtitle: showProjectSubtitle,
+                        onTap: () => onCardTap(cards[idx]),
                       ),
                     ),
-                  )
-                : ListView.separated(
-                    itemCount: cards.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 10),
-                    itemBuilder: (_, idx) => _TaskCard(
-                      card: cards[idx],
-                      showProjectSubtitle: showProjectSubtitle,
-                      onTap: () => onCardTap(cards[idx]),
-                    ),
-                  ),
+            ),
           ),
           const SizedBox(height: 8),
           InkWell(

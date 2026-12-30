@@ -176,10 +176,10 @@ class AbizarApiService {
         message: 'Koneksi ke server terlalu lama. Silakan coba lagi.',
         statusCode: 408,
       );
-    } catch (e) {
-      throw ApiException(
+    } catch (_) {
+      throw const ApiException(
         code: 'UNEXPECTED_ERROR',
-        message: 'Gagal terhubung ke server: $e',
+        message: 'Terjadi gangguan saat menghubungi server. Silakan coba lagi.',
         statusCode: 0,
       );
     }

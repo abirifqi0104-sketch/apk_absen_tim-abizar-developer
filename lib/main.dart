@@ -6,6 +6,7 @@ import 'core/config/api_config.dart';
 import 'core/theme/app_theme.dart';
 import 'presentation/screens/login_screen.dart';
 import 'presentation/screens/main_shell.dart';
+import 'presentation/screens/splash_screen.dart';
 import 'providers/app_provider.dart';
 
 Future<void> main() async {
@@ -27,28 +28,33 @@ class AbizarAbsensiApp extends StatelessWidget {
     return ChangeNotifierProvider(
       create: (_) => AppProvider(),
       child: MaterialApp(
-        title: 'ABIZAR Absensi',
+        title: 'ABIZAR DEV',
         debugShowCheckedModeBanner: false,
         theme: AppTheme.lightTheme,
-        home: const _AuthGate(),
+        darkTheme: AppTheme.darkTheme,
+        themeMode: ThemeMode.system,
+        home: const SplashScreen(),
       ),
     );
   }
 }
 
-class _AuthGate extends StatelessWidget {
-  const _AuthGate();
+class AuthGate extends StatelessWidget {
+  const AuthGate({super.key});
 
   @override
   Widget build(BuildContext context) {
     final isAuthenticated = context.select<AppProvider, bool>(
       (p) => p.isAuthenticated,
     );
-    return AnimatedSwitcher(
-      duration: const Duration(milliseconds: 260),
-      child: isAuthenticated
-          ? const MainShell(key: ValueKey('main'))
-          : const LoginScreen(key: ValueKey('login')),
+    return Theme(
+      data: AppTheme.lightTheme,
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 260),
+        child: isAuthenticated
+            ? const MainShell(key: ValueKey('main'))
+            : const LoginScreen(key: ValueKey('login')),
+      ),
     );
   }
 }

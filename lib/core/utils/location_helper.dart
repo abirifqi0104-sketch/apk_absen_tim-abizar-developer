@@ -3,11 +3,17 @@ import 'package:geolocator/geolocator.dart';
 class LocationResult {
   final double? lat;
   final double? lng;
+  final bool isMocked;
   final String? error;
 
-  const LocationResult({this.lat, this.lng, this.error});
+  const LocationResult({
+    this.lat,
+    this.lng,
+    this.isMocked = false,
+    this.error,
+  });
 
-  bool get hasLocation => lat != null && lng != null;
+  bool get hasLocation => lat != null && lng != null && !isMocked;
 }
 
 class LocationHelper {
@@ -56,6 +62,16 @@ class LocationHelper {
           timeLimit: Duration(seconds: 12),
         ),
       );
+
+      // Security check: reject Fake GPS / Mock Location apps
+      if (pos.isMocked) {
+        return const LocationResult(
+          isMocked: true,
+          error:
+              'Terdeteksi lokasi palsu (Fake GPS / Mock Location). Mohon nonaktifkan aplikasi lokasi palsu untuk melakukan presensi.',
+        );
+      }
+
       return LocationResult(lat: pos.latitude, lng: pos.longitude);
     } catch (_) {
       if (requiredForRequest) {

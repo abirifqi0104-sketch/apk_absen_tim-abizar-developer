@@ -20,6 +20,36 @@ class KehadiranScreen extends StatelessWidget {
       return const KehadiranShimmer();
     }
 
+    if (provider.calendar == null && provider.calendarError != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.cloud_off_rounded,
+                size: 48,
+                color: AppColors.textMuted,
+              ),
+              const SizedBox(height: 12),
+              Text(
+                provider.calendarError!,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: AppColors.textSecondary),
+              ),
+              const SizedBox(height: 16),
+              ElevatedButton.icon(
+                onPressed: () => provider.loadCalendar(provider.focusedMonth),
+                icon: const Icon(Icons.refresh_rounded),
+                label: const Text('Coba Lagi'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     final cal = provider.calendar;
     final focused = provider.focusedMonth;
     final monthLabel = cal?.monthLabel.isNotEmpty == true

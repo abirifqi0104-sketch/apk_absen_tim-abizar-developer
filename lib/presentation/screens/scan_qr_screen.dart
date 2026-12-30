@@ -1,3 +1,4 @@
+import 'package:geolocator/geolocator.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:provider/provider.dart';
@@ -14,6 +15,8 @@ class ScanQrScreen extends StatefulWidget {
 }
 
 class _ScanQrScreenState extends State<ScanQrScreen> {
+  static const _officialQrPrefix = 'ABIZAR-ABSEN|v1|';
+
   final MobileScannerController _scannerController = MobileScannerController(
     detectionSpeed: DetectionSpeed.normal,
     formats: const [BarcodeFormat.qrCode],
@@ -27,6 +30,12 @@ class _ScanQrScreenState extends State<ScanQrScreen> {
   void dispose() {
     _scannerController.dispose();
     super.dispose();
+  }
+
+  Future<void> _resumeScanner() async {
+    try {
+      await _scannerController.start();
+    } catch (_) {}
   }
 
   Future<void> _onDetect(BarcodeCapture capture) async {
@@ -43,10 +52,29 @@ class _ScanQrScreenState extends State<ScanQrScreen> {
         .firstWhere((v) => v != null && v.trim().isNotEmpty, orElse: () => null);
     if (rawValue == null) return;
 
+    final payload = rawValue.trim();
     _isProcessing = true;
     _lastDetectedAt = now;
 
+    // Pause camera while validating/processing to prevent duplicate frames
+    try {
+      await _scannerController.stop();
+    } catch (_) {}
+
     if (!mounted) return;
+
+    // Client-side pre-validation to avoid hitting API on unrelated QR codes
+    if (!payload.startsWith(_officialQrPrefix)) {
+      await _showErrorDialog(
+        'QR Code bukan QR presensi resmi ABIZAR DEV. Pastikan Anda memindai QR absensi yang benar.',
+      );
+      if (mounted) {
+        _isProcessing = false;
+        await _resumeScanner();
+      }
+      return;
+    }
+
     showDialog(
       context: context,
       barrierDismissible: false,
@@ -73,10 +101,10 @@ class _ScanQrScreenState extends State<ScanQrScreen> {
     try {
       final result = await context
           .read<AppProvider>()
-          .submitQrScan(qrPayload: rawValue.trim());
+          .submitQrScan(qrPayload: payload);
 
       if (!mounted) return;
-      Navigator.pop(context); // close loading
+      Navigator.of(context, rootNavigator: true).pop(); // close loading
 
       await showDialog(
         context: context,
@@ -132,17 +160,32 @@ class _ScanQrScreenState extends State<ScanQrScreen> {
         ),
       );
 
-      if (mounted) Navigator.pop(context);
+      if (mounted && Navigator.canPop(context)) {
+        Navigator.pop(context);
+      }
     } on ApiException catch (e) {
       if (!mounted) return;
-      Navigator.pop(context); // close loading
+      Navigator.of(context, rootNavigator: true).pop(); // close loading
+      if (e.isUnauthorized) {
+        // Session expired -> AuthGate will redirect cleanly
+        if (Navigator.canPop(context)) Navigator.pop(context);
+        return;
+      }
       await _showErrorDialog(e.message);
-      _isProcessing = false;
-    } catch (e) {
+      if (mounted) {
+        _isProcessing = false;
+        await _resumeScanner();
+      }
+    } catch (_) {
       if (!mounted) return;
-      Navigator.pop(context);
-      await _showErrorDialog('Gagal memproses QR Code: $e');
-      _isProcessing = false;
+      Navigator.of(context, rootNavigator: true).pop();
+      await _showErrorDialog(
+        'Gagal memproses QR Code. Periksa koneksi internet Anda dan coba lagi.',
+      );
+      if (mounted) {
+        _isProcessing = false;
+        await _resumeScanner();
+      }
     }
   }
 
@@ -238,10 +281,12 @@ class _ScanQrScreenState extends State<ScanQrScreen> {
           IconButton(
             tooltip: 'Senter',
             onPressed: () async {
-              await _scannerController.toggleTorch();
-              if (mounted) {
-                setState(() => _torchOn = !_torchOn);
-              }
+              try {
+                await _scannerController.toggleTorch();
+                if (mounted) {
+                  setState(() => _torchOn = !_torchOn);
+                }
+              } catch (_) {}
             },
             icon: Icon(
               _torchOn ? Icons.flash_on_rounded : Icons.flash_off_rounded,
@@ -256,17 +301,62 @@ class _ScanQrScreenState extends State<ScanQrScreen> {
           MobileScanner(
             controller: _scannerController,
             onDetect: _onDetect,
+            errorBuilder: (context, error) {
+              return Container(
+                color: Colors.black,
+                padding: const EdgeInsets.all(28),
+                child: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.no_photography_outlined,
+                        color: Colors.white70,
+                        size: 56,
+                      ),
+                      const SizedBox(height: 14),
+                      const Text(
+                        'Kamera Tidak Dapat Diakses',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      const Text(
+                        'Mohon izinkan akses kamera pada Pengaturan aplikasi untuk memindai QR Code presensi.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: Colors.white70,
+                          fontSize: 13,
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+                      ElevatedButton.icon(
+                        onPressed: () => Geolocator.openAppSettings(),
+                        icon: const Icon(Icons.settings_outlined),
+                        label: const Text('Buka Pengaturan'),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
           ),
           // Subtle scan area guide
-          Center(
-            child: Container(
-              width: 240,
-              height: 240,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(24),
-                border: Border.all(
-                  color: Colors.white.withValues(alpha: 0.75),
-                  width: 2.5,
+          IgnorePointer(
+            child: Center(
+              child: Container(
+                width: 240,
+                height: 240,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(24),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.75),
+                    width: 2.5,
+                  ),
                 ),
               ),
             ),

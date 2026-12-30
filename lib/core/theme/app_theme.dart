@@ -7,6 +7,20 @@ class AppColors {
   static const Color primaryLight = Color(0xFF7B2CBF);
   static const Color accentYellow = Color(0xFFF2C91E);
 
+  // Official ABIZAR DEV Web Ecosystem Tokens (Splash, Onboarding, Priming)
+  static const Color navyStart = Color(0xFF0B1224);
+  static const Color navyMid = Color(0xFF13254B);
+  static const Color navyEnd = Color(0xFF0F3A4A);
+  static const Color electricBlue = Color(0xFF2563EB);
+  static const Color tealAccent = Color(0xFF0D9488);
+  static const Color tealBright = Color(0xFF14B8A6);
+
+  static const Color lightCanvas = Color(0xFFF4F7FB);
+  static const Color lightBorder = Color(0xFFE2E8F0);
+  static const Color darkCanvas = Color(0xFF090F1E);
+  static const Color darkCard = Color(0xFF111A2E);
+  static const Color darkBorder = Color(0xFF22304D);
+
   static const Color background = Color(0xFFF6F7FB);
   static const Color surface = Colors.white;
   static const Color textPrimary = Color(0xFF1A1A2E);
@@ -58,11 +72,13 @@ class AppTheme {
     final fontFamily = GoogleFonts.plusJakartaSans().fontFamily;
     return ThemeData(
       useMaterial3: true,
+      brightness: Brightness.light,
       fontFamily: fontFamily,
       colorScheme: ColorScheme.fromSeed(
         seedColor: AppColors.primary,
         primary: AppColors.primary,
         surface: AppColors.surface,
+        brightness: Brightness.light,
       ),
       scaffoldBackgroundColor: AppColors.background,
       appBarTheme: AppBarTheme(
@@ -106,6 +122,58 @@ class AppTheme {
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
           backgroundColor: AppColors.primary,
+          foregroundColor: Colors.white,
+          elevation: 0,
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+          textStyle: GoogleFonts.plusJakartaSans(
+            fontSize: 15,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
+    );
+  }
+
+  static ThemeData get darkTheme {
+    final fontFamily = GoogleFonts.plusJakartaSans().fontFamily;
+    return ThemeData(
+      useMaterial3: true,
+      brightness: Brightness.dark,
+      fontFamily: fontFamily,
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: AppColors.electricBlue,
+        primary: AppColors.electricBlue,
+        secondary: AppColors.tealAccent,
+        surface: AppColors.darkCard,
+        brightness: Brightness.dark,
+      ),
+      scaffoldBackgroundColor: AppColors.darkCanvas,
+      appBarTheme: AppBarTheme(
+        backgroundColor: AppColors.darkCard,
+        foregroundColor: Colors.white,
+        elevation: 0,
+        scrolledUnderElevation: 0.5,
+        centerTitle: true,
+        titleTextStyle: GoogleFonts.plusJakartaSans(
+          fontSize: 16,
+          fontWeight: FontWeight.w800,
+          letterSpacing: 0.6,
+          color: Colors.white,
+        ),
+      ),
+      cardTheme: CardThemeData(
+        color: AppColors.darkCard,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+        ),
+      ),
+      elevatedButtonTheme: ElevatedButtonThemeData(
+        style: ElevatedButton.styleFrom(
+          backgroundColor: AppColors.electricBlue,
           foregroundColor: Colors.white,
           elevation: 0,
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
